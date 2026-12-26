@@ -551,3 +551,6 @@ km/h = км/ч
 10 s = 10 с
 20 s = 20 с
 Auto = Авто
+Input method = Input method
+Switch to English mode = Switch to English mode
+Switch to native mode = Switch to native mode

@@ -71,6 +71,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// Keyboard layout and IME switcher.
+    Ime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -217,6 +219,8 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    ImeLayout(isize),
+    ImeToggle,
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
@@ -382,6 +386,7 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    pub ime: os::ime::Ime,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -472,6 +477,7 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            ime: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),

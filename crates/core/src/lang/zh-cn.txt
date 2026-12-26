@@ -554,3 +554,6 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Input method = 输入法
+Switch to English mode = 切换为英文模式
+Switch to native mode = 切换为中文模式

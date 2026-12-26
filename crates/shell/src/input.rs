@@ -672,6 +672,8 @@ impl App {
         self.cancel_ime();
         self.commit_field();
         self.st.field = f;
+        smooth_platform::ime::TRACK_OWN.store(f.is_some(), Relaxed);
+        let _ = self.to.ime.send(());
         if let Some(f) = f {
             self.st.drafts.entry(f).or_default();
         }

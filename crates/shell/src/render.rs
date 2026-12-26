@@ -494,6 +494,18 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
+    st.ime = os::ime::Ime {
+        hkl: 0x08040804,
+        badge: "中".into(),
+        detail: "中文(简体，中国) · 中".into(),
+        is_ime: true,
+        native: true,
+        layouts: vec![
+            os::ime::Layout { hkl: 0x08040804, short: "中".into(), name: "中文(简体，中国)".into(), is_ime: true },
+            os::ime::Layout { hkl: 0x04070407, short: "DE".into(), name: "Deutsch (Deutschland)".into(), is_ime: false },
+            os::ime::Layout { hkl: 0x04090809, short: "EN".into(), name: "English (United Kingdom)".into(), is_ime: false },
+        ],
+    };
     let day = Date::new(2026, 5, 14);
     (st.now, st.day) = (day.at(16 * 60 + 29), day);
     st.user = "Ada Nowak".into();

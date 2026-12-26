@@ -310,6 +310,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            if !st.ime.badge.is_empty() {
+                let from = f.x;
+                let w = f.sh.measure(&st.ime.badge, 13.0, 600, None).0.max(f.sh.measure("DE", 13.0, 600, None).0).ceil() + 2.0;
+                f.gap(8.0);
+                f.add(w, |ui, r| ui.center(&st.ime.badge, r, 13.0, 600, c.text));
+                f.gap(8.0);
+                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(r, tr("Input method"), 16.0, Act::Open(What::Menu(Menu::Ime)));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.detail = st.ime.detail.clone();
+                    s.tip = Some(st.ime.detail.clone());
+                }
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);

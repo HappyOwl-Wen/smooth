@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, ime, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -340,6 +340,31 @@ impl App {
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::ImeLayout(hkl) => {
+                let target = if self.before() != 0 && wins::exists(self.before()) { self.before() } else { self.st.active };
+                let poke = self.to.ime.clone();
+                if target != 0 {
+                    wins::front(target);
+                }
+                util::thread("ime-switch", move || {
+                    ime::set_layout(target, hkl);
+                    std::thread::sleep(Duration::from_millis(80));
+                    let _ = poke.send(());
+                });
+            }
+            Act::ImeToggle => {
+                let target = if self.before() != 0 && wins::exists(self.before()) { self.before() } else { self.st.active };
+                let native = self.st.ime.native;
+                let poke = self.to.ime.clone();
+                if target != 0 {
+                    wins::front(target);
+                }
+                util::thread("ime-toggle", move || {
+                    ime::toggle_native(target, native);
+                    std::thread::sleep(Duration::from_millis(80));
+                    let _ = poke.send(());
+                });
+            }
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
