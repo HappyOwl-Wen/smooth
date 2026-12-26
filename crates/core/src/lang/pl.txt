@@ -551,3 +551,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Lock bar layout = Zablokuj układ paska
+Unlock bar layout = Odblokuj układ paska
+Prevent dragging modules and app icons on the bar = Blokuje przeciąganie modułów i ikon aplikacji na pasku
+Unlock the bar layout to drag modules and app icons. = Układ paska jest zablokowany; odblokuj go, aby przeciągać moduły i ikony aplikacji.

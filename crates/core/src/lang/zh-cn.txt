@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自动
+Lock bar layout = 锁定布局
+Unlock bar layout = 解锁布局
+Prevent dragging modules and app icons on the bar = 禁止鼠标拖动底栏模块和应用图标
+Unlock the bar layout to drag modules and app icons. = 已锁定布局；解锁后可拖动底栏模块和应用图标。

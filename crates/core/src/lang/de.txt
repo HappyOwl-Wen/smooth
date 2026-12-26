@@ -552,3 +552,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Lock bar layout = Lock bar layout
+Unlock bar layout = Unlock bar layout
+Prevent dragging modules and app icons on the bar = Prevent dragging modules and app icons on the bar
+Unlock the bar layout to drag modules and app icons. = Unlock the bar layout to drag modules and app icons.

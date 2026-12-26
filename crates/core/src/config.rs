@@ -198,6 +198,7 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    pub lock_layout: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -350,6 +351,7 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            lock_layout: false,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -484,9 +486,12 @@ mod tests {
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
+        assert!(!c.bar.lock_layout);
         c.bar.middle_click_closes = true;
+        c.bar.lock_layout = true;
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
+        assert!(saved.bar.lock_layout);
         assert!(!saved.bar.magnify);
     }
 

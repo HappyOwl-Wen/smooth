@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Lock bar layout = 鎖定版面配置
+Unlock bar layout = 解鎖版面配置
+Prevent dragging modules and app icons on the bar = 禁止滑鼠拖曳底欄模組與應用程式圖示
+Unlock the bar layout to drag modules and app icons. = 已鎖定版面配置；解鎖後可拖曳底欄模組與應用程式圖示。
