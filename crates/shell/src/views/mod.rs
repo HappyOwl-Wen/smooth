@@ -42,6 +42,7 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const IME: u32 = 1 << 25;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -73,8 +74,10 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Pill) => PILL | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
+        What::Island(I::Timer) => TIMER,
+        What::Island(I::Media) => MEDIA | ICONS,
+        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY | IME,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop) => 0,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
@@ -96,7 +99,7 @@ pub fn topics(w: &What) -> u32 {
         What::Weather => WEATHER,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
-        What::Menu(_) => VIEW,
+        What::Menu(_) => VIEW | IME,
         What::Tip(_) => 0,
         What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
     }
@@ -135,13 +138,14 @@ pub fn key(st: &State, w: &What) -> Key {
     let (shell, content) = match w {
         What::Island(I::Pill) => (
             match st.pill() {
-                Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
                 Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
                 p => format!("{p:?}"),
             },
             String::new(),
         ),
+        What::Island(I::Timer) => (if st.timer.is_some() { "timer".into() } else if st.timer_alarm.is_some() { "timer-alarm".into() } else { "timer-off".into() }, String::new()),
+        What::Island(I::Media) => (format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),

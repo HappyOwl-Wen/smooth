@@ -11,7 +11,7 @@ use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, ime, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -165,6 +165,12 @@ impl App {
                 self.st.timer = None;
                 self.cancel(Tick::Second);
                 self.dirty |= topic::TIMER;
+            }
+            Act::TimerAlarmDismiss => self.dismiss_timer_alarm(),
+            Act::TimerSnooze(secs) => {
+                let focus = self.st.timer_alarm.as_ref().is_some_and(|a| a.focus);
+                self.dismiss_timer_alarm();
+                self.timer(secs, focus);
             }
 
             Act::Tab(t) => {
@@ -340,6 +346,31 @@ impl App {
                 self.tray_icon(i, at, if again { tray::Click::Double } else { tray::Click::Left });
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
+            Act::ImeLayout(hkl) => {
+                let target = if self.before() != 0 && wins::exists(self.before()) { self.before() } else { self.st.active };
+                let poke = self.to.ime.clone();
+                if target != 0 {
+                    wins::front(target);
+                }
+                util::thread("ime-switch", move || {
+                    ime::set_layout(target, hkl);
+                    std::thread::sleep(Duration::from_millis(80));
+                    let _ = poke.send(());
+                });
+            }
+            Act::ImeToggle => {
+                let target = if self.before() != 0 && wins::exists(self.before()) { self.before() } else { self.st.active };
+                let native = self.st.ime.native;
+                let poke = self.to.ime.clone();
+                if target != 0 {
+                    wins::front(target);
+                }
+                util::thread("ime-toggle", move || {
+                    ime::toggle_native(target, native);
+                    std::thread::sleep(Duration::from_millis(80));
+                    let _ = poke.send(());
+                });
+            }
 
             Act::Wallpaper(p) => util::thread("set wallpaper", move || {
                 wallpaper::set(&p);
@@ -433,7 +464,7 @@ impl App {
     fn app(&mut self, id: &str, monitor: isize) {
         let w = self.windows_of(id, monitor);
         let front = w.iter().position(|h| *h == self.st.active);
-        let away = front.is_some_and(|i| self.st.wins.iter().any(|x| x.hwnd == w[i] && x.minimized));
+        let away = front.is_some_and(|i| wins::minimized(w[i]));
         let Some(first) = w.first().copied() else {
             return self.launch(id.to_string(), false);
         };
@@ -476,6 +507,7 @@ impl App {
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {
+        self.dismiss_timer_alarm();
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
@@ -489,7 +521,11 @@ impl App {
             self.st.notes.retain(|n| n.id != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
+            let was_alarm = self.st.toast.as_ref().is_some_and(|t| t.to == To::TimerAlarm);
             self.st.toast = None;
+            if was_alarm {
+                self.dismiss_timer_alarm();
+            }
         }
         self.dirty |= topic::NOTES;
     }

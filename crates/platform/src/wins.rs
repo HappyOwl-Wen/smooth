@@ -201,13 +201,16 @@ pub fn pid(h: HWND) -> u32 {
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))).as_bool() }
 }
+pub fn minimized(h: isize) -> bool {
+    unsafe { IsIconic(hwnd(h)).as_bool() }
+}
 pub fn activate(h: isize) {
     unsafe {
         let w = hwnd(h);
-        // Windows refuses this for programs that run as administrator, but lets us switch to them,
-        // which brings them back as well.
-        if IsIconic(w).as_bool() && !ShowWindowAsync(w, SW_RESTORE).as_bool() {
+        if IsIconic(w).as_bool() {
             crate::util::foreground(w);
+            // SwitchToThisWindow restores minimized windows (including elevated ones)
+            // without racing an asynchronous ShowWindowAsync.
             SwitchToThisWindow(w, true);
         }
     }
@@ -215,8 +218,25 @@ pub fn activate(h: isize) {
 }
 /// Give it the keyboard, whatever state it is in.
 pub fn front(h: isize) {
-    // Bring its open dialog, if there is one.
-    crate::util::foreground(unsafe { GetLastActivePopup(hwnd(h)) });
+    unsafe {
+        // Bring its open dialog, if there is one.
+        let target = GetLastActivePopup(hwnd(h));
+        crate::util::foreground(target);
+        if GetForegroundWindow() == target {
+            return;
+        }
+        let fg = GetForegroundWindow();
+        let fg_tid = GetWindowThreadProcessId(fg, None);
+        let me_tid = GetCurrentThreadId();
+        if fg_tid != 0 && fg_tid != me_tid {
+            let attached = AttachThreadInput(me_tid, fg_tid, true).as_bool();
+            let _ = BringWindowToTop(target);
+            let _ = SetForegroundWindow(target);
+            if attached {
+                let _ = AttachThreadInput(me_tid, fg_tid, false);
+            }
+        }
+    }
 }
 
 /// Let whoever wants to come to the front, as far as this is ours to give.

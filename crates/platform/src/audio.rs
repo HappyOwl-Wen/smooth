@@ -4,6 +4,7 @@ use crate::util::{process_path, take};
 use crate::Post;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+use std::sync::OnceLock;
 use std::time::Duration;
 use windows::core::*;
 use windows::Win32::Devices::Properties::DEVPKEY_Device_FriendlyName;
@@ -538,6 +539,96 @@ fn fft(re: &mut [f32], im: &mut [f32]) {
     }
 }
 
+/// Synthesise a clean, pleasant chime WAV in memory (44.1 kHz, 16-bit mono PCM).
+fn build_chime_wav(focus: bool) -> Vec<u8> {
+    const RATE: u32 = 44_100;
+    // (start_sec, freq_hz, gain, decay_rate)
+    let notes: &[(f32, f32, f32, f32)] = if focus {
+        // Warm ascending Cmaj7 wind-chime for Focus completion.
+        &[
+            (0.00, 523.25, 0.25, 2.2),  // C5
+            (0.16, 659.25, 0.25, 2.2),  // E5
+            (0.32, 783.99, 0.26, 2.0),  // G5
+            (0.48, 987.77, 0.23, 1.8),  // B5
+            (0.64, 1046.50, 0.30, 1.5), // C6
+        ]
+    } else {
+        // Crisp double-chime arpeggio for Timer completion.
+        &[
+            (0.00, 783.99, 0.28, 4.2),  // G5
+            (0.11, 1046.50, 0.28, 3.8), // C6
+            (0.22, 1318.51, 0.30, 3.2), // E6
+            (0.58, 783.99, 0.28, 4.2),  // G5
+            (0.69, 1046.50, 0.28, 3.6), // C6
+            (0.80, 1567.98, 0.32, 2.2), // G6
+        ]
+    };
+    let duration = if focus { 2.2 } else { 1.9 };
+    let total = (RATE as f32 * duration) as usize;
+    let data_bytes = (total * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    // Standard 44-byte RIFF/WAVE header.
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVE");
+    wav.extend_from_slice(b"fmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes()); // PCM chunk size
+    wav.extend_from_slice(&1u16.to_le_bytes()); // PCM format
+    wav.extend_from_slice(&1u16.to_le_bytes()); // Mono
+    wav.extend_from_slice(&RATE.to_le_bytes());
+    wav.extend_from_slice(&(RATE * 2).to_le_bytes()); // Byte rate
+    wav.extend_from_slice(&2u16.to_le_bytes()); // Block align
+    wav.extend_from_slice(&16u16.to_le_bytes()); // Bits per sample
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+
+    for i in 0..total {
+        let t = i as f32 / RATE as f32;
+        let mut s = 0.0f32;
+        for &(start, hz, gain, decay) in notes {
+            let dt = t - start;
+            if dt < 0.0 {
+                continue;
+            }
+            // Smooth 8ms attack to avoid clicks, then exponential bell decay.
+            let attack = (dt / 0.008).min(1.0);
+            let env = attack * (-dt * decay).exp();
+            let phase = std::f32::consts::TAU * hz * dt;
+            // Fundamental + soft 2nd & 3rd bell harmonics.
+            let tone = phase.sin() + 0.28 * (phase * 2.0).sin() * (-dt * decay * 1.4).exp() + 0.10 * (phase * 3.0).sin() * (-dt * decay * 2.0).exp();
+            s += tone * env * gain;
+        }
+        // Soft limiter and gentle fade-out at the very end.
+        let tail = ((duration - t) / 0.05).clamp(0.0, 1.0);
+        let sample = ((s * tail).tanh() * 0.85 * i16::MAX as f32).round() as i16;
+        wav.extend_from_slice(&sample.to_le_bytes());
+    }
+    wav
+}
+
+/// Play a distinctive chime when a timer or focus session finishes.
+pub fn play_timer_chime(focus: bool) {
+    static FOCUS_WAV: OnceLock<Vec<u8>> = OnceLock::new();
+    static TIMER_WAV: OnceLock<Vec<u8>> = OnceLock::new();
+    let wav = if focus {
+        FOCUS_WAV.get_or_init(|| build_chime_wav(true))
+    } else {
+        TIMER_WAV.get_or_init(|| build_chime_wav(false))
+    };
+    unsafe {
+        if !PlaySoundW(PCWSTR(wav.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT).as_bool() {
+            let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK);
+        }
+    }
+}
+
+/// Stop any playing timer chime immediately.
+pub fn stop_timer_chime() {
+    unsafe {
+        let _ = PlaySoundW(PCWSTR::null(), None, SND_PURGE);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -584,5 +675,19 @@ mod tests {
         assert!(rank(app, &[s("Spotify.exe", false)], 0.0, false) < rank(app, &game, 0.9, true));
         assert!(rank("308046B0AF4A39CB", &spotify, 0.9, false) < rank("308046B0AF4A39CB", &game, 0.1, true));
         assert!(rank("308046B0AF4A39CB", &spotify, 0.9, false) > rank("308046B0AF4A39CB", &[], 0.0, true));
+    }
+    #[test]
+    fn timer_chime_wav_has_valid_header_and_signal() {
+        for focus in [false, true] {
+            let wav = build_chime_wav(focus);
+            assert!(wav.len() > 44);
+            assert_eq!(&wav[0..4], b"RIFF");
+            assert_eq!(&wav[8..12], b"WAVE");
+            assert_eq!(&wav[36..40], b"data");
+            let data_len = u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize;
+            assert_eq!(wav.len(), 44 + data_len);
+            let peak = wav[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs()).max().unwrap_or(0);
+            assert!(peak > 5000, "chime signal too quiet: peak={peak}");
+        }
     }
 }

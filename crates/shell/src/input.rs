@@ -25,7 +25,7 @@ pub enum Grab {
     Press {
         win: isize,
         slot: Slot,
-        place: Place,
+        place: Option<Place>,
         label: String,
         button: Button,
         x: f32,
@@ -38,7 +38,7 @@ pub enum Grab {
     Text(Field, Slot),
     /// An app being moved along the bar.
     App(String, isize),
-    Island(Island),
+    Island(Island, f32),
     /// A window hanging on the pointer by its picture.
     Window,
 }
@@ -120,7 +120,9 @@ impl App {
                     let (id, slot, place, scale) = (*id, *slot, *place, self.screens[n].scale);
                     self.grab = Grab::None;
                     self.squeeze(n, slot, false);
-                    self.feel(n, slot, place, None);
+                    if let Some(place) = place {
+                        self.feel(n, slot, place, None);
+                    }
                     self.point(n, None);
                     self.take_out(id, scale);
                 }
@@ -131,24 +133,30 @@ impl App {
                     return;
                 }
                 match (slot, drag.clone()) {
-                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG => {
+                    (Slot::Bar(Island::Apps), Some(key)) if far > APP_DRAG && !self.st.cfg.bar.lock_layout => {
                         let place = *place;
                         self.hide_tip();
-                        self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        if let Some(place) = place {
+                            self.feel(n, Slot::Bar(Island::Apps), place, None);
+                        }
                         self.grab = Grab::App(key, h);
                         self.drag_app(n, x);
                     }
-                    (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
+                    (Slot::Bar(i), None) if far > ISLAND_DRAG && !self.st.cfg.bar.lock_layout && self.shown.panel.is_none() && self.is_island(n, *slot) => {
                         let i = *i;
                         let place = *place;
+                        let grip = self.screens[n].surface(Slot::Bar(i)).map_or(0.0, |s| (*px - s.rect.x).clamp(0.0, s.rect.w));
                         self.hide_tip();
                         self.squeeze(n, Slot::Bar(i), false);
-                        self.feel(n, Slot::Bar(i), place, None);
-                        self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
+                        if let Some(place) = place {
+                            self.feel(n, Slot::Bar(i), place, None);
+                        }
+                        self.grab = Grab::Island(i, grip);
+                        self.drag_island(n, i, x, grip);
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
-                        let (place, px, py) = (*place, *px, *py);
+                        let Some(place) = *place else { return };
+                        let (px, py) = (*px, *py);
                         let Some((Act::Window(win), r)) = self.screens[n].spot(Slot::Pop, place).map(|(s, r)| (s.act.clone(), r)) else { return };
                         let home = self.screens[n].nest(&self.st).unwrap_or_default();
                         self.feel(n, Slot::Pop, place, None);
@@ -172,9 +180,9 @@ impl App {
                 self.place_caret(n, slot, f, x, true);
             }
             Grab::App(..) => self.drag_app(n, x),
-            Grab::Island(i) => {
-                let i = *i;
-                self.drag_island(n, i, x);
+            Grab::Island(i, grip) => {
+                let (i, grip) = (*i, *grip);
+                self.drag_island(n, i, x, grip);
             }
             Grab::Window => {}
         }
@@ -355,9 +363,14 @@ impl App {
         }
         let Some((slot, place)) = hit else { return };
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
-            // On an empty part of the bar the right button still means the bar's menu.
+            // On an empty part of the bar the right button still means the bar's menu,
+            // and the left button can drag the island when the layout is unlocked.
             if self.is_island(n, slot) && button == Button::Right {
                 self.open_menu(What::Menu(Menu::Bar), self.screens[n].m.id, x, y);
+            } else if self.is_island(n, slot) && button == Button::Left && !self.st.cfg.bar.lock_layout && self.shown.panel.is_none() {
+                win::capture(Some(h));
+                self.squeeze(n, slot, true);
+                self.grab = Grab::Press { win: h, slot, place: None, label: String::new(), button, x, y, drag: None, take: None };
             } else {
                 self.set_field(self.home_field());
             }
@@ -393,7 +406,7 @@ impl App {
                     self.squeeze(n, slot, true);
                 }
                 self.feel(n, slot, place, Some((x, y)));
-                Grab::Press { win: h, slot, place, label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
+                Grab::Press { win: h, slot, place: Some(place), label: spot.label.clone(), button, x, y, drag: spot.drag.clone(), take: spot.take }
             }
         };
     }
@@ -433,45 +446,51 @@ impl App {
         match grab {
             Grab::Press { win, slot, place, label, button: b, .. } if win == h && b == button => {
                 self.squeeze(n, slot, false);
-                self.feel(n, slot, place, None);
-                let hit = self.screens[n].hit(&self.st, x, y);
-                let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) else { return };
-                // The page may have changed in the meantime; then this is a different button.
-                if hit != Some((slot, Some(place))) || spot.label != label {
-                    return;
-                }
-                let at = At { monitor, slot, from, x, y };
-                match button {
-                    Button::Left => self.act(spot.act, at),
-                    Button::Right => {
-                        // The menu is about this one, so the card next to the results should be too.
-                        if let Act::Result(i) = spot.act {
-                            self.st.selected = i;
-                            self.dirty |= topic::SEARCH;
-                        }
-                        let act = match (&spot.alt, slot) {
-                            (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
-                            (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
-                                let Some(icon) = self.st.tray.get(*i) else { return };
-                                let pid = smooth_platform::tray::owner_pid(icon);
-                                let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
-                                Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
+                if let Some(place) = place {
+                    self.feel(n, slot, place, None);
+                    let hit = self.screens[n].hit(&self.st, x, y);
+                    if let Some((spot, from)) = self.screens[n].spot(slot, place).map(|(s, r)| (s.clone(), r)) {
+                        // The page may have changed in the meantime; then this is a different button.
+                        if hit == Some((slot, Some(place))) && spot.label == label {
+                            let at = At { monitor, slot, from, x, y };
+                            match button {
+                                Button::Left => self.act(spot.act, at),
+                                Button::Right => {
+                                    // The menu is about this one, so the card next to the results should be too.
+                                    if let Act::Result(i) = spot.act {
+                                        self.st.selected = i;
+                                        self.dirty |= topic::SEARCH;
+                                    }
+                                    let act = match (&spot.alt, slot) {
+                                        (Act::None, _) if self.is_island(n, slot) => Act::Open(What::Menu(Menu::Bar)),
+                                        (Act::TrayMenu(i), _) if win::held(VK_SHIFT) => {
+                                            let Some(icon) = self.st.tray.get(*i) else { return };
+                                            let pid = smooth_platform::tray::owner_pid(icon);
+                                            let end = (pid != 0 && !wins::is_shell(pid)).then_some(pid);
+                                            Act::Open(What::Menu(Menu::Tray(end, icon.pin_key.clone())))
+                                        }
+                                        _ => spot.alt,
+                                    };
+                                    self.act(act, at);
+                                }
+                                Button::Middle => match spot.act {
+                                    Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
+                                    Act::App(id) => self.act(Act::NewWindow(id), at),
+                                    Act::Window(w) => self.act(Act::CloseWindow(w), at),
+                                    _ => {}
+                                },
                             }
-                            _ => spot.alt,
-                        };
-                        self.act(act, at);
+                        }
                     }
-                    Button::Middle => match spot.act {
-                        Act::App(id) if slot == Slot::Bar(Island::Apps) && self.st.cfg.bar.middle_click_closes => self.act(Act::CloseApp(id), at),
-                        Act::App(id) => self.act(Act::NewWindow(id), at),
-                        Act::Window(w) => self.act(Act::CloseWindow(w), at),
-                        _ => {}
-                    },
+                } else {
+                    self.set_field(self.home_field());
                 }
             }
             Grab::Press { slot, place, .. } => {
                 self.squeeze(n, slot, false);
-                self.feel(n, slot, place, None);
+                if let Some(place) = place {
+                    self.feel(n, slot, place, None);
+                }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
             Grab::App(id, _) => self.drop_app(n, &id),
@@ -494,7 +513,9 @@ impl App {
             Grab::Press { win, slot, place, .. } => {
                 if let Some(n) = self.index(win) {
                     self.squeeze(n, slot, false);
-                    self.feel(n, slot, place, None);
+                    if let Some(place) = place {
+                        self.feel(n, slot, place, None);
+                    }
                 }
             }
             Grab::Slide(s, ..) => self.slide_end(&s),
@@ -589,8 +610,8 @@ impl App {
             self.set(|c| c.bar.pins = Some(pins));
         }
     }
-    fn drag_island(&mut self, n: usize, i: Island, x: f32) {
-        self.shown.held = Some((i, x));
+    fn drag_island(&mut self, n: usize, i: Island, x: f32, grip: f32) {
+        self.shown.held = Some((i, x, grip));
         self.dirty |= topic::VIEW;
         // The first island to the right of the pointer comes after it.
         let next = self.screens[n].bar.iter().filter(|b| b.0 != i && b.1.rect.cx() > x).min_by(|a, b| a.1.rect.x.total_cmp(&b.1.rect.x)).map(|b| b.0);
@@ -607,7 +628,7 @@ impl App {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
         let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
-        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
+        let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Media | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
             self.turned += delta;
@@ -672,6 +693,8 @@ impl App {
         self.cancel_ime();
         self.commit_field();
         self.st.field = f;
+        smooth_platform::ime::TRACK_OWN.store(f.is_some(), Relaxed);
+        let _ = self.to.ime.send(());
         if let Some(f) = f {
             self.st.drafts.entry(f).or_default();
         }

@@ -94,6 +94,11 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(
+                    if st.cfg.bar.lock_layout { g::UNLOCK } else { g::LOCK },
+                    if st.cfg.bar.lock_layout { tr("Unlock bar layout") } else { tr("Lock bar layout") },
+                    Act::Set(std::rc::Rc::new(|c| c.bar.lock_layout ^= true)),
+                ),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),
@@ -128,6 +133,23 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
                 rows.push(bad(g::STOP, tr("End task"), Act::EndProcess(*pid)));
             }
             rows
+        }
+        Menu::Ime => {
+            let mut v = vec![];
+            if st.ime.is_ime {
+                let label = if st.ime.native { tr("Switch to English mode") } else { tr("Switch to native mode") };
+                v.push(i(g::KEYBOARD, label, Act::ImeToggle));
+                v.push(None);
+            }
+            for l in &st.ime.layouts {
+                let glyph = if l.hkl == st.ime.hkl { g::CHECK } else { g::GLOBE };
+                v.push(i(glyph, &l.name, Act::ImeLayout(l.hkl)));
+            }
+            if !v.is_empty() {
+                v.push(None);
+            }
+            v.push(i(g::SETTINGS, tr("Language and region"), Act::Url("ms-settings:regionlanguage".into())));
+            v
         }
         Menu::Stash(id) => {
             let Some(x) = st.stash.items.iter().find(|i| i.id == *id) else { return vec![] };

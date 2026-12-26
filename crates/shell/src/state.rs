@@ -71,6 +71,8 @@ pub enum Menu {
     Stash(u64),
     /// A program that may have nothing but its icon in the notification area.
     Tray(Option<u32>, String),
+    /// Keyboard layout and IME switcher.
+    Ime,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -178,6 +180,8 @@ pub enum Act {
     Focus,
     TimerPause,
     TimerStop,
+    TimerAlarmDismiss,
+    TimerSnooze(i64),
     Tab(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
@@ -217,6 +221,8 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
+    ImeLayout(isize),
+    ImeToggle,
     Wallpaper(String),
     ScreenDay(i64),
     Url(String),
@@ -266,6 +272,13 @@ impl Timer {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimerAlarm {
+    pub total: i64,
+    pub focus: bool,
+    pub rings: u8,
+}
+
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
 pub struct Toast {
@@ -281,6 +294,7 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    TimerAlarm,
 }
 
 /// What is known about new versions.
@@ -338,8 +352,6 @@ pub enum Pill {
     Toast,
     Shot,
     Code,
-    Timer,
-    Media,
     /// When it starts, and its title.
     Next(i64, String),
     Idle,
@@ -382,6 +394,7 @@ pub struct State {
     pub mode: Option<os::power::Mode>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
+    pub ime: os::ime::Ime,
 
     pub stats: os::stats::Stats,
     pub cpu: VecDeque<f32>,
@@ -413,6 +426,7 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    pub timer_alarm: Option<TimerAlarm>,
 
     // The interface itself.
     pub tab: Tab,
@@ -472,6 +486,7 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
+            ime: Default::default(),
             stats: Default::default(),
             cpu: Default::default(),
             traffic: Default::default(),
@@ -498,6 +513,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            timer_alarm: None,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
@@ -604,16 +620,10 @@ impl State {
             Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.timer.is_some() {
-            Pill::Timer
-        } else if self.track.as_ref().is_some_and(|t| t.playing) {
-            Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
-            Pill::Media
         } else {
             Pill::Idle
         }

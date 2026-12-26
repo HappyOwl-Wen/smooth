@@ -12,6 +12,12 @@ use std::time::{Duration, SystemTime};
 use windows::core::*;
 use windows::UI::Notifications::Management::*;
 use windows::UI::Notifications::*;
+use windows::Win32::Foundation::WAIT_OBJECT_0;
+use windows::Win32::Storage::FileSystem::{
+    FindCloseChangeNotification, FindFirstChangeNotificationW, FindNextChangeNotification,
+    FILE_NOTIFY_CHANGE_FILE_NAME, FILE_NOTIFY_CHANGE_LAST_WRITE, FILE_NOTIFY_CHANGE_SIZE,
+};
+use windows::Win32::System::Threading::{WaitForSingleObject, INFINITE};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Note {
@@ -36,6 +42,7 @@ pub enum Event {
 #[derive(Clone, Copy, Debug)]
 pub enum Cmd {
     Look,
+    Changed,
     Remove(u32),
     Clear,
 }
@@ -120,8 +127,41 @@ fn still_gone(gone: &mut HashSet<u32>, present: &[u32], cleared: bool) {
     gone.retain(|id| present.contains(id));
 }
 
+/// Watch `%LOCALAPPDATA%\Microsoft\Windows\Notifications` so writes to `wpndatabase.db` / `-wal`
+/// wake the notification thread immediately instead of waiting for the next poll.
+fn watch_db(tx: Sender<Cmd>) {
+    let Some(dir) = std::env::var_os("LOCALAPPDATA") else { return };
+    let path = PathBuf::from(&dir).join(r"Microsoft\Windows\Notifications");
+    crate::util::thread("notifications-watch", move || unsafe {
+        let Ok(h) = FindFirstChangeNotificationW(
+            &HSTRING::from(path.as_os_str()),
+            false,
+            FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_FILE_NAME,
+        ) else {
+            return;
+        };
+        if h.is_invalid() {
+            return;
+        }
+        while WaitForSingleObject(h, INFINITE) == WAIT_OBJECT_0 {
+            if tx.send(Cmd::Changed).is_err() {
+                break;
+            }
+            if FindNextChangeNotification(h).is_err() {
+                break;
+            }
+            // Coalesce rapid db + wal + shm bursts into one lookup.
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let _ = FindCloseChangeNotification(h);
+    });
+}
+
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
+    let watch_tx = tx.clone();
+    let _ = tx.send(Cmd::Look);
+    watch_db(watch_tx);
     crate::util::thread("notifications", move || {
         let Ok(l) = UserNotificationListener::Current() else { return post(Event::Denied) };
         let allowed = |s: Result<UserNotificationListenerAccessStatus>| s.is_ok_and(|s| s == UserNotificationListenerAccessStatus::Allowed);
@@ -138,9 +178,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         let (mut cleared, mut forced) = (false, false);
         let mut looks = Looks::default();
         loop {
-            // The change event only works for packaged apps, so look every now and then. Every notification
-            // there is costs several calls into another process, so ask first whether anything was written.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            // Woken immediately by directory changes on wpndatabase.db; short retry while a new
+            // row is still flushing to SQLite, and a gentle 400ms fallback poll. Every notification
+            // costs several WinRT calls, so `looks.due(stamp())` skips unchanged ticks.
+            let wait = if late > 0 { Duration::from_millis(80) } else { Duration::from_millis(400) };
+            match rx.recv_timeout(wait) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
@@ -153,8 +195,26 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     looks.again();
                 }
                 Ok(Cmd::Look) => looks.again(),
-                Err(RecvTimeoutError::Timeout) => {}
+                Ok(Cmd::Changed) | Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
+            }
+            // Drain any queued bursts while keeping Remove/Clear/Look commands intact.
+            while let Ok(cmd) = rx.try_recv() {
+                match cmd {
+                    Cmd::Remove(id) => {
+                        let _ = l.RemoveNotification(id);
+                        gone.insert(id);
+                        forced = true;
+                        looks.again();
+                    }
+                    Cmd::Clear => {
+                        let _ = l.ClearNotifications();
+                        (cleared, forced) = (true, true);
+                        looks.again();
+                    }
+                    Cmd::Look => looks.again(),
+                    Cmd::Changed => {}
+                }
             }
             // Before the look: what is written during it counts for the next one.
             if !looks.due(stamp()) {
@@ -176,7 +236,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             }
             let mut now = match read(&ids, &last) {
                 Some(v) => v,
-                None if late < 5 => {
+                None if late < 15 => {
                     late += 1;
                     looks.again();
                     continue;
@@ -184,7 +244,7 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
-            late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
+            late = if now.len() < ids.len() && late < 15 { late + 1 } else { 0 };
             looked = if late == 0 {
                 ids
             } else {

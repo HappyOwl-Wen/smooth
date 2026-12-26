@@ -114,8 +114,8 @@ pub struct Shown {
     pub tip: Option<Panel>,
     /// The colour preview outlives hover and the bar itself.
     pub picker: Option<Panel>,
-    /// An island under the pointer while it is being dragged, and the pointer's place.
-    pub held: Option<(Island, f32)>,
+    /// An island under the pointer while it is being dragged, the pointer's place, and the grab offset inside the island.
+    pub held: Option<(Island, f32, f32)>,
     pub cargo: Option<Cargo>,
 }
 
@@ -338,9 +338,10 @@ impl Overlay {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
         }
-        if let Some((i, x)) = shown.held {
+        if let Some((i, x, grip)) = shown.held {
             if let Some(p) = places.iter_mut().find(|p| p.0 == i) {
-                p.1.x = x - p.1.w / 2.0;
+                let max_x = (self.ctx.w - layout::MARGIN - p.1.w).max(layout::MARGIN);
+                p.1.x = (x - grip).clamp(layout::MARGIN, max_x);
             }
         }
         let bottom = st.cfg.bar.edge == Edge::Bottom;

@@ -94,6 +94,8 @@ impl Engine {
 pub enum Island {
     Status,
     Pill,
+    Timer,
+    Media,
     Apps,
     Memory,
     Cpu,
@@ -111,6 +113,8 @@ impl Island {
     pub const ALL: &'static [Island] = &[
         Island::Status,
         Island::Pill,
+        Island::Timer,
+        Island::Media,
         Island::Apps,
         Island::Memory,
         Island::Cpu,
@@ -198,6 +202,7 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
+    pub lock_layout: bool,
     pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
@@ -340,7 +345,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Disk, Memory, Cpu, Status, Media, Pill, Timer, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             floating_panels: false,
@@ -350,6 +355,7 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
+            lock_layout: false,
             disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
@@ -455,6 +461,14 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        if !self.bar.order.contains(&Island::Media) {
+            let at = self.bar.order.iter().position(|i| *i == Island::Pill).unwrap_or(0);
+            self.bar.order.insert(at, Island::Media);
+        }
+        if !self.bar.order.contains(&Island::Timer) {
+            let at = self.bar.order.iter().position(|i| *i == Island::Pill).map_or(self.bar.order.len(), |p| p + 1);
+            self.bar.order.insert(at.min(self.bar.order.len()), Island::Timer);
+        }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -484,9 +498,12 @@ mod tests {
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
         assert!(!c.bar.middle_click_closes);
+        assert!(!c.bar.lock_layout);
         c.bar.middle_click_closes = true;
+        c.bar.lock_layout = true;
         let saved = Config::parse(&toml::to_string_pretty(&c).unwrap());
         assert!(saved.bar.middle_click_closes);
+        assert!(saved.bar.lock_layout);
         assert!(!saved.bar.magnify);
     }
 

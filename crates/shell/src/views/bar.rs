@@ -119,6 +119,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::TimerAlarm => Act::TimerAlarmDismiss,
                     },
                 )
             }
@@ -128,9 +129,22 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             },
             Pill::Shot => (tr("Screenshot").into(), Act::Open(What::Shot)),
             Pill::Code => (format!("{}: {}", tr("Copy"), st.code.as_ref()?.digits), Act::CopyCode),
-            Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
+        Island::Timer => {
+            if let Some(t) = &st.timer {
+                Some((tr(if t.focus { "Focus" } else { "Timer" }).to_string(), Act::Toggle(What::Home)))
+            } else if let Some(a) = &st.timer_alarm {
+                Some((tr(if a.focus { "Focus is over" } else { "Time is up" }).to_string(), Act::TimerAlarmDismiss))
+            } else {
+                None
+            }
+        }
+        Island::Media => {
+            let t = st.track.as_ref()?;
+            let label = if t.artist.is_empty() { t.title.clone() } else { format!("{} – {}", t.title, t.artist) };
+            Some((label, Act::Toggle(What::Home)))
+        }
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
@@ -265,6 +279,8 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let day = Date::of(st.now);
     match i {
         Island::Pill => return pill(f, st),
+        Island::Timer => return timer_island(f, st),
+        Island::Media => return media_island(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
         Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
@@ -310,6 +326,20 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 400, c.dim);
                 }
             });
+            if !st.ime.badge.is_empty() {
+                let from = f.x;
+                let w = f.sh.measure(&st.ime.badge, 13.0, 600, None).0.max(f.sh.measure("DE", 13.0, 600, None).0).ceil() + 2.0;
+                f.gap(8.0);
+                f.add(w, |ui, r| ui.center(&st.ime.badge, r, 13.0, 600, c.text));
+                f.gap(8.0);
+                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                if let Some(ui) = &mut f.ui {
+                    let s = ui.spot(r, tr("Input method"), 16.0, Act::Open(What::Menu(Menu::Ime)));
+                    s.alt = Act::Open(What::Menu(Menu::Bar));
+                    s.detail = st.ime.detail.clone();
+                    s.tip = Some(st.ime.detail.clone());
+                }
+            }
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
@@ -552,6 +582,111 @@ pub fn shot_place(st: &State) -> Option<Rect> {
     Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
 }
 
+fn timer_island(f: &mut Flow, st: &State) {
+    let c = f.c;
+    if let Some(t) = &st.timer {
+        let left = t.left().as_secs_f32();
+        f.gap(8.0);
+        f.add(28.0, |ui, r| {
+            ui.p.ring(r.cx(), r.cy(), 11.5, 2.8, left / t.total.max(1) as f32, c.accent, c.track);
+            ui.p.icon(if t.focus { g::FOCUS } else { g::TIMER }, r, 10.5, c.dim);
+        });
+        f.gap(8.0);
+        f.sized(&countdown(left.ceil() as i64), &countdown(t.total), 14.5, 600, c.text);
+        f.gap(7.0);
+        f.text(
+            if t.paused.is_some() {
+                tr("Paused")
+            } else if t.focus {
+                tr("Focus")
+            } else {
+                tr("Timer")
+            },
+            12.0,
+            400,
+            c.dim,
+        );
+        f.gap(8.0);
+        f.add(28.0, |ui, r| {
+            let r = r.center(28.0, 28.0);
+            let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
+            ui.icon_button(r, gl, l, Act::TimerPause);
+        });
+        f.gap(2.0);
+        f.add(28.0, |ui, r| {
+            ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("End"), Act::TimerStop);
+        });
+        f.gap(6.0);
+        return;
+    }
+    let Some(a) = &st.timer_alarm else { return };
+    let badge = if a.focus { c.accent } else { c.warn };
+    let title = tr(if a.focus { "Focus is over" } else { "Time is up" });
+    let len = smooth_core::i18n::exact(a.total);
+    f.gap(8.0);
+    f.add(28.0, |ui, r| {
+        ui.p.ring(r.cx(), r.cy(), 11.5, 2.8, 1.0, badge, c.track);
+        ui.p.icon(g::BELL, r, 11.5, badge);
+    });
+    f.gap(8.0);
+    f.text(title, 13.0, 600, c.text);
+    f.gap(6.0);
+    f.text(&len, 12.0, 400, c.dim);
+    f.gap(8.0);
+    let snooze = tr("+5m");
+    let sw = (f.sh.measure(snooze, 11.5, 600, None).0 + 14.0).max(36.0).ceil();
+    f.add(sw, |ui, r| {
+        let r = r.center(sw, 26.0);
+        let s = ui.button(r, None, snooze, Kind::Normal, Act::TimerSnooze(5 * 60));
+        s.label = tr("Snooze 5 minutes").into();
+        s.tip = Some(tr("Snooze 5 minutes").into());
+    });
+    f.gap(3.0);
+    f.add(28.0, |ui, r| {
+        ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::TimerAlarmDismiss);
+    });
+    f.gap(6.0);
+}
+
+fn media_island(f: &mut Flow, st: &State) {
+    let Some(t) = &st.track else { return };
+    let c = f.c;
+    f.gap(6.0);
+    f.add(28.0, |ui, r| {
+        let r = r.center(28.0, 28.0);
+        match &st.cover {
+            Some(k) => ui.p.image(&k.1, r, 8.0, 1.0),
+            None => ui.picture(&IconRef::App(t.app.clone()), r),
+        }
+    });
+    f.gap(9.0);
+    let w = f.sh.measure(&t.title, 12.5, 600, None).0.max(f.sh.measure(&t.artist, 11.0, 400, None).0).ceil() + 2.0;
+    let shown = w.clamp(56.0, 196.0);
+    f.add(shown, |ui, r| {
+        let full = ui.p.measure(&t.title, 12.5, 600);
+        let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 3.0, r.w, 18.0), Some(rect(r.x, 20.0, r.w, 16.0))) };
+        let style = Ui::style(12.5, 600, c.text, Align::Left);
+        if full > r.w && st.cfg.look.marquee && st.look.animations {
+            ui.out.marquee = Some((title, t.title.clone(), style));
+        } else {
+            ui.p.text(&t.title, title, style);
+        }
+        if let Some(a) = artist {
+            ui.text(&t.artist, a, 11.0, 400, c.dim);
+        }
+    });
+    f.gap(10.0);
+    if t.playing {
+        f.add(22.0, |ui, r| ui.out.wave = Some((r.center(22.0, 18.0), music_color(st))));
+        f.gap(6.0);
+    }
+    f.add(28.0, |ui, r| {
+        let (gl, l) = if t.playing { (g::PAUSE, tr("Pause")) } else { (g::PLAY, tr("Play")) };
+        ui.icon_button(r.center(28.0, 28.0), gl, l, Act::Media(smooth_platform::media::Cmd::Toggle));
+    });
+    f.gap(6.0);
+}
+
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
     match st.pill() {
@@ -588,75 +723,25 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(18.0);
         }
-        Pill::Media => {
-            let Some(t) = &st.track else { return };
-            f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
-                match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
-                    None => ui.picture(&IconRef::App(t.app.clone()), r),
-                }
-            });
-            f.gap(10.0);
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
-            let shown = w.clamp(60.0, 210.0);
-            f.add(shown, |ui, r| {
-                let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
-                let style = Ui::style(13.0, 600, c.text, Align::Left);
-                if full > r.w && st.cfg.look.marquee && st.look.animations {
-                    ui.out.marquee = Some((title, t.title.clone(), style));
-                } else {
-                    ui.p.text(&t.title, title, style);
-                }
-                if let Some(a) = artist {
-                    ui.text(&t.artist, a, 11.5, 400, c.dim);
-                }
-            });
-            f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            f.gap(16.0);
-        }
-        Pill::Timer => {
-            let Some(t) = &st.timer else { return };
-            let left = t.left().as_secs_f32();
-            f.gap(10.0);
-            f.add(28.0, |ui, r| {
-                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, left / t.total.max(1) as f32, c.accent, c.track);
-                ui.p.icon(if t.focus { g::FOCUS } else { g::TIMER }, r, 11.0, c.dim);
-            });
-            f.gap(10.0);
-            f.sized(&countdown(left.ceil() as i64), &countdown(t.total), 15.0, 600, c.text);
-            f.gap(8.0);
-            f.text(
-                if t.paused.is_some() {
-                    tr("Paused")
-                } else if t.focus {
-                    tr("Focus")
-                } else {
-                    tr("Timer")
-                },
-                12.5,
-                400,
-                c.dim,
-            );
-            f.gap(10.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
-                let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
-                ui.icon_button(r, gl, l, Act::TimerPause);
-            });
-            f.gap(8.0);
-        }
         Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
+            let Some(Toast { note: n, to, .. }) = &st.toast else { return };
+            let alarm = *to == To::TimerAlarm;
             f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+            f.add(32.0, |ui, r| {
+                if alarm {
+                    let badge = if st.timer_alarm.as_ref().is_some_and(|a| a.focus) { c.accent } else { c.warn };
+                    let dot = r.center(32.0, 32.0);
+                    ui.p.fill(dot, 16.0, badge.alpha(0.22));
+                    ui.p.stroke(dot, 16.0, 1.5, badge);
+                    ui.p.icon(g::BELL, dot, 16.0, badge);
+                } else {
+                    match smooth_core::color::Color::parse(&n.body) {
+                        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
+                        Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+                        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+                        None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+                    }
+                }
             });
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
@@ -667,7 +752,8 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(8.0);
             f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+                let act = if alarm { Act::TimerAlarmDismiss } else { Act::NoteDismiss(n.id) };
+                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), act);
             });
             f.gap(12.0);
         }
