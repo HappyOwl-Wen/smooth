@@ -554,3 +554,7 @@ km/h = km/h
 10 s = 10 秒
 20 s = 20 秒
 Auto = 自動
+Completed {} = 已完成 {}
+Click to dismiss = 點擊關閉提醒
++5m = +5分
+Snooze 5 minutes = 延後 5 分鐘

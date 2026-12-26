@@ -552,3 +552,7 @@ km/h = km/h
 10 s = 10 s
 20 s = 20 s
 Auto = Auto
+Completed {} = Completed {}
+Click to dismiss = Click to dismiss
++5m = +5m
+Snooze 5 minutes = Snooze 5 minutes

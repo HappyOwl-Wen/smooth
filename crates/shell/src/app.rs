@@ -83,6 +83,8 @@ pub enum Tick {
     TrayClick,
     /// Give a tray app time to take focus or finish exiting.
     TrayMenu,
+    /// Repeat the timer completion chime while the alarm is still active.
+    Alarm,
 }
 
 struct TrayMenu {
@@ -557,6 +559,19 @@ impl App {
                     self.timer_done();
                 }
                 self.dirty |= topic::TIMER | if self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home) { topic::MEDIA } else { 0 };
+            }
+            Tick::Alarm => {
+                if let Some(alarm) = &mut self.st.timer_alarm {
+                    if alarm.rings < 3 {
+                        alarm.rings += 1;
+                        let focus = alarm.focus;
+                        let more = alarm.rings < 3;
+                        audio::play_timer_chime(focus);
+                        if more {
+                            self.after(Tick::Alarm, 4000);
+                        }
+                    }
+                }
             }
             Tick::Stats => {
                 let widget = match self.shown.panel.as_ref().map(|p| &p.what) {
@@ -1543,7 +1558,7 @@ impl App {
         // A code is offered for longer than anyone wants the pill in the way.
         let code = st.code.as_ref().is_some_and(|c| c.until > now && (c.copied || c.until - now + secs > CODE));
         let shot = st.shot.is_some_and(|s| s.until > now);
-        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || code)
+        st.volume_until.is_some_and(|t| t > now) || !full && (shot || st.toast.as_ref().is_some_and(|t| t.until > now) || st.timer_alarm.is_some() || code)
     }
     /// Where the pointer is on the desktop. Automatic checks only pretend to have one.
     pub fn pointer(&self) -> (i32, i32) {
@@ -2091,14 +2106,33 @@ impl App {
         }
     }
 
+    pub fn dismiss_timer_alarm(&mut self) {
+        self.cancel(Tick::Alarm);
+        audio::stop_timer_chime();
+        if self.st.timer_alarm.take().is_some() {
+            self.dirty |= topic::TIMER;
+        }
+        if self.st.toast.as_ref().is_some_and(|t| t.to == To::TimerAlarm) {
+            self.st.toast = None;
+            self.dirty |= topic::NOTES;
+        }
+    }
+
     fn timer_done(&mut self) {
         let Some(t) = self.st.timer.take() else { return };
-        unsafe {
-            let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_ICONASTERISK);
-        }
+        audio::play_timer_chime(t.focus);
+        self.st.timer_alarm = Some(TimerAlarm { total: t.total, focus: t.focus, rings: 1 });
+        self.after(Tick::Alarm, 4000);
         let len = smooth_core::i18n::exact(t.total);
-        self.say(if t.focus { tr("Focus is over") } else { tr("Time is up") }, &len);
-        self.dirty |= topic::TIMER;
+        let title = if t.focus { tr("Focus is over") } else { tr("Time is up") };
+        let body = format!("{} · {}", tr("Completed {}").replace("{}", &len), tr("Click to dismiss"));
+        self.say(title, &body);
+        if let Some(toast) = &mut self.st.toast {
+            toast.to = To::TimerAlarm;
+            let secs = (self.st.cfg.alerts.seconds as u64).max(15);
+            toast.until = Instant::now() + Duration::from_secs(secs);
+        }
+        self.dirty |= topic::TIMER | topic::NOTES;
     }
 
     // Settings and files.
@@ -2218,6 +2252,7 @@ impl App {
         self.screen_time();
         self.save();
         audio::stop_listening();
+        audio::stop_timer_chime();
         keys::stop();
         tray::stop();
         self.screens.clear();

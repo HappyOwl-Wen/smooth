@@ -166,6 +166,12 @@ impl App {
                 self.cancel(Tick::Second);
                 self.dirty |= topic::TIMER;
             }
+            Act::TimerAlarmDismiss => self.dismiss_timer_alarm(),
+            Act::TimerSnooze(secs) => {
+                let focus = self.st.timer_alarm.as_ref().is_some_and(|a| a.focus);
+                self.dismiss_timer_alarm();
+                self.timer(secs, focus);
+            }
 
             Act::Tab(t) => {
                 self.set_field(None);
@@ -476,6 +482,7 @@ impl App {
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {
+        self.dismiss_timer_alarm();
         self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
         self.cancel(Tick::Second);
         self.dirty |= topic::TIMER;
@@ -489,7 +496,11 @@ impl App {
             self.st.notes.retain(|n| n.id != id);
         }
         if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
+            let was_alarm = self.st.toast.as_ref().is_some_and(|t| t.to == To::TimerAlarm);
             self.st.toast = None;
+            if was_alarm {
+                self.dismiss_timer_alarm();
+            }
         }
         self.dirty |= topic::NOTES;
     }

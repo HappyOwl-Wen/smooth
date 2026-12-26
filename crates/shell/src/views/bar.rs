@@ -119,6 +119,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
                         To::Sender => Act::NoteOpen(t.note.id),
                         To::Thread(id) => Act::Agent(id.clone()),
                         To::Update => Act::Open(What::Update),
+                        To::TimerAlarm => Act::TimerAlarmDismiss,
                     },
                 )
             }
@@ -650,13 +651,24 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(8.0);
         }
         Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
+            let Some(Toast { note: n, to, .. }) = &st.toast else { return };
+            let alarm = *to == To::TimerAlarm;
             f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+            f.add(32.0, |ui, r| {
+                if alarm {
+                    let badge = if st.timer_alarm.as_ref().is_some_and(|a| a.focus) { c.accent } else { c.warn };
+                    let dot = r.center(32.0, 32.0);
+                    ui.p.fill(dot, 16.0, badge.alpha(0.22));
+                    ui.p.stroke(dot, 16.0, 1.5, badge);
+                    ui.p.icon(g::BELL, dot, 16.0, badge);
+                } else {
+                    match smooth_core::color::Color::parse(&n.body) {
+                        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
+                        Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
+                        None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
+                        None => ui.p.icon(g::BELL, r, 20.0, c.dim),
+                    }
+                }
             });
             f.gap(13.0);
             let body = n.body.replace('\n', " · ");
@@ -666,8 +678,20 @@ fn pill(f: &mut Flow, st: &State) {
                 ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
             });
             f.gap(8.0);
+            if alarm {
+                let snooze = tr("+5m");
+                let sw = (f.sh.measure(snooze, 11.5, 600, None).0 + 14.0).max(36.0).ceil();
+                f.add(sw, |ui, r| {
+                    let r = r.center(sw, 26.0);
+                    let s = ui.button(r, None, snooze, Kind::Normal, Act::TimerSnooze(5 * 60));
+                    s.label = tr("Snooze 5 minutes").into();
+                    s.tip = Some(tr("Snooze 5 minutes").into());
+                });
+                f.gap(4.0);
+            }
             f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+                let act = if alarm { Act::TimerAlarmDismiss } else { Act::NoteDismiss(n.id) };
+                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), act);
             });
             f.gap(12.0);
         }

@@ -240,6 +240,23 @@ fn timer(ui: &mut Ui, r: Rect) {
         ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
         return;
     }
+    if let Some(alarm) = &st.timer_alarm {
+        let badge = if alarm.focus { c.accent } else { c.warn };
+        let ring = a.cut_left(34.0);
+        ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, 1.0, badge, c.track);
+        ui.p.icon(g::BELL, ring, 14.0, badge);
+        a.cut_left(10.0);
+        ui.icon_button(a.cut_right(34.0), g::CLOSE, tr("Dismiss"), Act::TimerAlarmDismiss);
+        a.cut_right(6.0);
+        let snooze = ui.button(a.cut_right(56.0), None, tr("+5m"), Kind::Normal, Act::TimerSnooze(5 * 60));
+        snooze.label = tr("Snooze 5 minutes").into();
+        a.cut_right(8.0);
+        let title = tr(if alarm.focus { "Focus is over" } else { "Time is up" });
+        let sub = tr("Completed {}").replace("{}", &smooth_core::i18n::exact(alarm.total));
+        ui.text(title, rect(a.x, a.y, a.w, 18.0), 14.0, 600, c.text);
+        ui.text(&sub, rect(a.x, a.y + 18.0, a.w, 16.0), 12.0, 400, c.dim);
+        return;
+    }
     let focus = a.cut_right(118.0);
     let m = st.cfg.home.focus_minutes;
     ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);

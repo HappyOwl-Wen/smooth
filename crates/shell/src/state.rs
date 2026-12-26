@@ -178,6 +178,8 @@ pub enum Act {
     Focus,
     TimerPause,
     TimerStop,
+    TimerAlarmDismiss,
+    TimerSnooze(i64),
     Tab(Tab),
     /// Copy it and put it where the user was writing.
     Paste(u64),
@@ -266,6 +268,13 @@ impl Timer {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct TimerAlarm {
+    pub total: i64,
+    pub focus: bool,
+    pub rings: u8,
+}
+
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
 pub struct Toast {
@@ -281,6 +290,7 @@ pub enum To {
     /// A thread of T3 Code.
     Thread(String),
     Update,
+    TimerAlarm,
 }
 
 /// What is known about new versions.
@@ -413,6 +423,7 @@ pub struct State {
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     pub timer: Option<Timer>,
+    pub timer_alarm: Option<TimerAlarm>,
 
     // The interface itself.
     pub tab: Tab,
@@ -498,6 +509,7 @@ impl State {
             wallpapers: vec![],
             recent: vec![],
             timer: None,
+            timer_alarm: None,
             tab: Tab::Stash,
             day: Date::of(now),
             month: false,
